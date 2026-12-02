@@ -1,0 +1,18 @@
+{
+  "name": "q1-canvas-websocket-race",
+  "version": "1.0.0",
+  "description": "Q1 - Dynamic HTML5 Canvas state drifts & asynchronous race interceptions (Playwright + ws)",
+  "private": true,
+  "scripts": {
+    "start": "node server/server.js",
+    "test:q1": "node --test --test-reporter=spec tests/q1.canvas.test.js",
+    "test:q1:headed": "node -e \"process.env.HEADED='1';require('child_process').execSync('node --test --test-reporter=spec tests/q1.canvas.test.js',{stdio:'inherit',env:process.env})\""
+  },
+  "dependencies": {
+    "playwright": "^1.50.0",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

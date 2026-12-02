@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Q3 – Sealed Shadow DOM testbed</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b1020;
+         font-family: 'Segoe UI', system-ui, sans-serif; color: #e5e7eb; }
+  .intro { text-align: center; margin-bottom: 18px; }
+  enterprise-portal { display: block; width: fit-content; margin: 0 auto; }
+  .intro h1 { margin: 0; font-size: 20px; } .intro p { margin: 6px 0 0; color: #94a3b8; font-size: 13px; }
+</style></head>
+<body>
+<div>
+<div class="intro"><h1>Enterprise Payment Portal</h1>
+<p>Q3 testbed: open root → <b>closed</b> root → open root. Class names regenerate on every reload.</p></div>
+<!-- Mirrors the structure in the brief:
+     enterprise-portal#root-gateway (open) > payment-terminal.obfuscated_* (CLOSED) > security-sandbox (open) > button -->
+<enterprise-portal id="root-gateway"></enterprise-portal>
+</div>
+<script>
+  // class strings regenerate on every load (simulates CSS-in-JS / obfuscation)
+  const rnd = () => 'obfuscated_v' + Math.floor(Math.random() * 9) + '_' + Math.random().toString(36).slice(2, 7);
+
+  customElements.define('security-sandbox', class extends HTMLElement {
+    connectedCallback() {
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = `
+        <style>
+          div.card { background:#111827; border:1px solid #1f2937; border-radius:12px; padding:24px 28px; width:360px;
+                     box-shadow:0 10px 30px rgba(0,0,0,.45); }
+          h2 { margin:0 0 4px; font-size:16px; color:#e5e7eb; } small { color:#94a3b8; }
+          .row { display:flex; gap:10px; margin-top:18px; }
+          button { font:600 14px 'Segoe UI',system-ui,sans-serif; border:0; border-radius:8px; padding:10px 16px; cursor:pointer; }
+          button[data-qa-state="unlocked-token"] { background:#2563eb; color:#fff; }
+          button[disabled] { background:#374151; color:#9ca3af; cursor:not-allowed; }
+          [role=status] { margin-top:14px; min-height:20px; color:#86efac; font-size:14px; }
+        </style>
+        <div class="card ${rnd()}">
+          <h2>Ledger Transfer #TX-1042</h2><small>Amount ₹2,750.00 · Security sandbox</small>
+          <div class="row">
+          <button class="${rnd()}" data-qa-state="unlocked-token">Authorize Ledger Funds</button>
+          <button class="${rnd()}" data-qa-state="locked-token" disabled>Cancel</button>
+          </div>
+          <div role="status" aria-live="polite" class="${rnd()}"></div>
+        </div>`;
+      const live = root.querySelector('[role=status]');
+      root.querySelector('[data-qa-state="unlocked-token"]').addEventListener('click', () => {
+        live.textContent = '✔ Ledger funds authorized';
+        document.title = 'AUTHORIZED';
+      });
+    }
+  });
+  customElements.define('payment-terminal', class extends HTMLElement {
+    connectedCallback() {
+      this.className = rnd();
+      const root = this.attachShadow({ mode: 'closed' }); // sealed boundary: host.shadowRoot === null
+      root.innerHTML = `<security-sandbox id="iframe-sandbox-wrapper" class="${rnd()}"></security-sandbox>`;
+    }
+  });
+  customElements.define('enterprise-portal', class extends HTMLElement {
+    connectedCallback() {
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = `<section class="${rnd()}" aria-label="Payments"><payment-terminal></payment-terminal></section>`;
+    }
+  });
+</script>
+</body>
+</html>

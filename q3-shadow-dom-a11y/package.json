@@ -1,0 +1,16 @@
+{
+  "name": "q3-shadow-dom-a11y",
+  "version": "1.0.0",
+  "description": "Q3 - Sealed closed-boundary Shadow DOM pathfinding & accessibility-tree refactoring",
+  "private": true,
+  "scripts": {
+    "test:q3": "node --test --test-reporter=spec tests/q3.shadow.test.js",
+    "test:q3:headed": "node -e \"process.env.HEADED='1';require('child_process').execSync('node --test --test-reporter=spec tests/q3.shadow.test.js',{stdio:'inherit',env:process.env})\""
+  },
+  "dependencies": {
+    "playwright": "^1.50.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

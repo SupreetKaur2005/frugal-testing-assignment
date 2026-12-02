@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>FRGL Live Canvas Ticker Grid (Q1 testbed)</title>
+<style>
+  html, body { margin: 0; background: #0b1020; font-family: 'Segoe UI', system-ui, sans-serif; color: #e5e7eb; }
+  header { padding: 18px 24px 0; }
+  header h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: .3px; }
+  header p { margin: 4px 0 0; font-size: 13px; color: #94a3b8; }
+  /* Static title only. All interactive content is painted on the canvas (no DOM widgets to locate). */
+  canvas { display: block; margin: 16px 24px; cursor: crosshair; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+</style>
+</head>
+<body>
+<header>
+  <h1>FRGL Live Market Grid</h1>
+  <p>Q1 testbed: HTML5 canvas fed by a ws:// stream. Click the live (highlighted) tile to select it.</p>
+</header>
+<canvas id="stage" width="720" height="480"></canvas>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const BOUNDARY_ENABLED = params.get('boundary') !== 'off';   // ?boundary=off => app silently accepts corrupt data
+  const REPAINT_LAG = params.get('lag') === '1';               // ?lag=1 => randomly skips repaints (stale frames)
+
+  const cv = document.getElementById('stage');
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+
+  const SYMBOLS = ['FRGL','BNXT','INFY','TCS','HDFC','ICIC','RELI','WIPR','HCLT','LT','SBIN','AXIS','KOTK','ITC','MARU','TATA','ONGC','NTPC','BHRT','ADAN','ULTC','SUNP','TECH','DRRD'];
+  const COLS = 6, ROWS = 4, TILE_W = 100, TILE_H = 90, GAP = 12, TOP = 70;
+  const COLORS = {
+    loading: '#808080', bg: '#111827', tile: '#1f2937', up: '#22c55e', down: '#ef4444',
+    hover: '#94a3b8', selected: '#facc15', boundary: '#d946ef', text: '#e5e7eb'
+  };
+
+  // Observable state (for debugging / secondary assertions only — the test engine reads pixels).
+  const state = window.__appState = {
+    status: 'loading', tick: null, frame: 0, hover: null, selected: null,
+    drag: null, boundary: null, displayedBalance: null, events: []
+  };
+
+  // Grid origin drifts every tick => "canvas state drift": coordinates are never static.
+  function gridOrigin(seq) { return { x: 20 + (seq % 5) * 4, y: TOP + (seq % 3) * 3 }; }
+  function cellRect(seq, col, row) {
+    const o = gridOrigin(seq);
+    return { x: o.x + col * (TILE_W + GAP), y: o.y + row * (TILE_H + GAP), w: TILE_W, h: TILE_H };
+  }
+  function hitCell(px, py) {
+    if (!state.tick) return null;
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      const b = cellRect(state.tick.seq, c, r);
+      if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) return { col: c, row: r };
+    }
+    return null;
+  }
+
+  // ---- Structured exception boundary for the server contract ----
+  // Contract: balance is an integer string of cents. Fractions / scientific notation are corruption.
+  class ContractViolation extends Error {
+    constructor(code, field, raw) { super(`${code}: ${field}=${raw}`); this.code = code; this.field = field; this.raw = raw; }
+  }
+  function validateTick(t) {
+    const raw = t.balance;
+    if (typeof raw !== 'string' || !/^-?\d{1,15}$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+      throw new ContractViolation('E_BALANCE_CONTRACT', 'balance', raw);
+    }
+    if (typeof t.price !== 'number' || !Number.isFinite(t.price)) throw new ContractViolation('E_PRICE_CONTRACT', 'price', t.price);
+    return t;
+  }
+
+  function onTick(t) {
+    if (BOUNDARY_ENABLED) {
+      try { validateTick(t); }
+      catch (e) {
+        if (e instanceof ContractViolation) {
+          state.boundary = { code: e.code, field: e.field, raw: String(e.raw), seq: t.seq, at: performance.now() };
+          state.events.push({ type: 'boundary', ...state.boundary });
+          return; // corrupt tick is quarantined, last good state stays on screen
+        }
+        throw e;
+      }
+    }
+    state.tick = t;
+    state.status = 'active';
+    state.displayedBalance = Number(t.balance); // with boundary=off a "1e+7" becomes 10000000 silently
+  }
+
+  const ws = new WebSocket(`ws://${location.host}/stream`);
+  ws.onmessage = (ev) => {
+    let t; try { t = JSON.parse(ev.data); } catch { return; }
+    if (t.type === 'tick') onTick(t);
+  };
+
+  // ---- Pointer handling (hover -> drag -> click) on raw canvas coordinates ----
+  function toCanvas(e) { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  cv.addEventListener('mousemove', (e) => {
+    const p = toCanvas(e);
+    state.hover = hitCell(p.x, p.y);
+    if (state.drag) state.drag.dx = p.x - state.drag.x0;
+  });
+  cv.addEventListener('mousedown', (e) => { const p = toCanvas(e); state.drag = { x0: p.x, y0: p.y, dx: 0 }; });
+  cv.addEventListener('mouseup', () => {
+    if (state.drag && Math.abs(state.drag.dx) >= 2) state.events.push({ type: 'drag', dx: Math.round(state.drag.dx) }); // a plain click is not a drag
+    state.drag = null;
+  });
+  cv.addEventListener('click', (e) => {
+    const p = toCanvas(e);
+    const cell = hitCell(p.x, p.y);
+    const a = state.tick && state.tick.activeCell;
+    const hit = !!(cell && a && cell.col === a.col && cell.row === a.row);
+    if (hit) state.selected = { seq: state.tick.seq, col: a.col, row: a.row };
+    state.events.push({ type: 'click', hit, x: Math.round(p.x), y: Math.round(p.y), seq: state.tick && state.tick.seq });
+  });
+
+  // ---- Render loop ----
+  function paint() {
+    state.frame++;
+    if (state.status === 'loading') {
+      ctx.fillStyle = COLORS.loading; ctx.fillRect(0, 0, cv.width, cv.height); // implicit gray loading threshold
+      return;
+    }
+    const t = state.tick;
+    ctx.fillStyle = COLORS.bg; ctx.fillRect(0, 0, cv.width, cv.height);
+    // header bar: symbol, price, balance (integer cents -> rupees), LIVE indicator (cyan, never classed as "active")
+    ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, cv.width, 52);
+    ctx.fillStyle = COLORS.text; ctx.font = '600 18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`${t.symbol}  ${t.price.toFixed(2)}`, 20, 32);
+    ctx.fillStyle = t.direction === 'up' ? '#86efac' : '#fca5a5'; ctx.font = '14px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(t.direction === 'up' ? '▲ up' : '▼ down', 150, 32);
+    const bal = Number(state.displayedBalance) / 100;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(`Balance ₹${bal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 260, 32);
+    ctx.fillText(`tick #${t.seq}`, 520, 32);
+    ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(640, 27, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#7dd3fc'; ctx.fillText('LIVE', 652, 32);
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      const b = cellRect(t.seq, c, r);
+      const active = t.activeCell.col === c && t.activeCell.row === r;
+      ctx.fillStyle = active ? (t.direction === 'up' ? COLORS.up : COLORS.down) : COLORS.tile;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      const sym = SYMBOLS[r * COLS + c];
+      ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = active ? '#052e16' : '#94a3b8';
+      ctx.fillText(sym, b.x + 10, b.y + 22);
+      ctx.font = '12px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = active ? '#052e16' : '#64748b';
+      ctx.fillText(active ? t.price.toFixed(2) : '—', b.x + 10, b.y + b.h - 12);
+      if (state.hover && state.hover.col === c && state.hover.row === r) {
+        ctx.strokeStyle = COLORS.hover; ctx.lineWidth = 2; ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      }
+      if (state.selected && state.selected.col === c && state.selected.row === r) {
+        ctx.strokeStyle = COLORS.selected; ctx.lineWidth = 6; ctx.strokeRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8);
+      }
+    }
+    if (state.boundary) { // visible error boundary banner
+      ctx.fillStyle = COLORS.boundary; ctx.fillRect(0, 440, cv.width, 40);
+      ctx.fillStyle = '#000'; ctx.font = '600 15px "Segoe UI", system-ui, sans-serif'; ctx.fillText(`⚠ DATA CONTRACT ERROR ${state.boundary.code} (${state.boundary.raw})`, 20, 466);
+    }
+  }
+  function loop() {
+    if (!(REPAINT_LAG && Math.random() < 0.35)) paint(); // simulated repaint lag => stale frames
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

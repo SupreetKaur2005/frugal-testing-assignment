@@ -1,0 +1,12 @@
+{
+  "name": "q2-hmac-replay",
+  "version": "1.0.0",
+  "description": "Q2 - Cryptographic replay testing, stateful nonces & hash-chain API chaining (zero dependencies)",
+  "private": true,
+  "scripts": {
+    "server": "node server/mockGateway.js --port 4200",
+    "server:vulnerable": "node server/mockGateway.js --port 4201 --vulnerable",
+    "test:q2": "node --test --test-reporter=spec tests/q2.replay.test.js"
+  },
+  "engines": { "node": ">=20" }
+}
